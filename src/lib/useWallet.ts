@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { connectEvm, connectNim, evmBalances, evmChainId, getNimiq, hasEthereum, nimBalance, nimNetwork, nimStatus, toPayError } from './wallet'
-import { getState, setWallet } from './store'
+import { getState, observeBalance, setWallet } from './store'
 
 export interface LiveWallet {
   host: 'checking' | 'nimiq-pay' | 'browser'
@@ -46,11 +46,11 @@ export async function refreshBalances() {
   if (live.host === 'nimiq-pay') {
     jobs.push(nimStatus().then(({ consensus }) => set({ consensus })).catch(() => {}))
     if (w.nimAddresses.length) {
-      jobs.push(nimBalance(w.nimAddresses).then((nim) => set({ nim })).catch(() => set({ error: 'Could not read your NIM balance right now.' })))
+      jobs.push(nimBalance(w.nimAddresses).then((nim) => { set({ nim }); if (nim !== null) observeBalance('NIM', nim) }).catch(() => set({ error: 'Could not read your NIM balance right now.' })))
     }
   }
   if (w.evmAddress) {
-    jobs.push(evmBalances(w.evmAddress).then(({ usdt, pol }) => set({ usdt, pol })).catch(() => set({ error: 'Could not read your USDT balance right now.' })))
+    jobs.push(evmBalances(w.evmAddress).then(({ usdt, pol }) => { set({ usdt, pol }); observeBalance('USDT', usdt) }).catch(() => set({ error: 'Could not read your USDT balance right now.' })))
     if (hasEthereum()) jobs.push(evmChainId().then((chainId) => set({ chainId })))
   }
   await Promise.all(jobs)

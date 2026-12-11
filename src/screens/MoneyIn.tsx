@@ -5,16 +5,17 @@ import { formatAmount, parseAmount, toInput, type Asset } from '../lib/amount'
 import { addEntries, allocatedTotal, pocketBalance, setState, useStore } from '../lib/store'
 import { useLiveWallet } from '../lib/useWallet'
 import { walletFor } from './Home'
+import { splitByRule } from '../lib/split'
 import { toast, type Go } from '../App'
 
 type Mode = 'rule' | 'one' | 'custom'
 
-export function MoneyIn({ go, pocketId, initialAsset }: { go: Go, pocketId?: string, initialAsset?: Asset }) {
+export function MoneyIn({ go, pocketId, initialAsset, initialMode }: { go: Go, pocketId?: string, initialAsset?: Asset, initialMode?: Mode }) {
   const s = useStore((x) => x)
   const live = useLiveWallet()
   const pockets = s.pockets.filter((p) => !p.archived)
   const [asset, setAsset] = useState<Asset>(initialAsset ?? s.viewAsset)
-  const [mode, setMode] = useState<Mode>(pocketId ? 'one' : 'rule')
+  const [mode, setMode] = useState<Mode>(initialMode ?? (pocketId ? 'one' : 'rule'))
   const [amount, setAmount] = useState('')
   const [one, setOne] = useState<string | null>(pocketId ?? pockets[0]?.id ?? null)
   const [shares, setShares] = useState<Record<string, string>>(() => Object.fromEntries(pockets.map((p) => [p.id, String(p.share)])))
@@ -31,17 +32,7 @@ export function MoneyIn({ go, pocketId, initialAsset }: { go: Go, pocketId?: str
       if (one && units) rows.push({ id: one, units })
     }
     else if (mode === 'rule') {
-      if (units && shareTotal > 0 && shareTotal <= 100) {
-        let given = 0n
-        const active = pockets.filter((p) => (Number(shares[p.id]) || 0) > 0)
-        active.forEach((p, i) => {
-          const pct = BigInt(Math.round((Number(shares[p.id]) || 0) * 100))
-          // If the rule adds to 100%, the last pocket absorbs rounding so nothing is lost.
-          const u = i === active.length - 1 && shareTotal === 100 ? units - given : (units * pct) / 10000n
-          given += u
-          rows.push({ id: p.id, units: u })
-        })
-      }
+      if (units) rows.push(...splitByRule(units, pockets.map((p) => ({ id: p.id, share: Number(shares[p.id]) || 0 }))))
     }
     else {
       for (const p of pockets) {
@@ -50,7 +41,7 @@ export function MoneyIn({ go, pocketId, initialAsset }: { go: Go, pocketId?: str
       }
     }
     return rows
-  }, [mode, one, units, shares, shareTotal, custom, pockets, asset])
+  }, [mode, one, units, shares, custom, pockets, asset])
 
   const total = plan.reduce((a, r) => a + r.units, 0n)
   const customInvalid = mode === 'custom' && pockets.some((p) => custom[p.id] && parseAmount(custom[p.id], asset) === null)

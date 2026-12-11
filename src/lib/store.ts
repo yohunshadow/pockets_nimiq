@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { Asset } from './amount'
+import { observe, type Seen } from './arrival'
 
 export type ColorKey = 'gold' | 'ocean' | 'sky' | 'mint' | 'carrot' | 'red' | 'space'
 export type IconKey = 'food' | 'home' | 'savings' | 'fun' | 'bills' | 'travel' | 'health' | 'gift' | 'study' | 'ride'
@@ -48,11 +49,21 @@ export interface State {
   entries: Entry[]
   wallet: Wallet
   viewAsset: Asset
+  /** Offer to split new money when it arrives. Optional so older saved data still loads (default on). */
+  autoSplit?: boolean
+  /** Last wallet balance seen per asset, for spotting new money. Device-only, never exported. */
+  seen?: Partial<Record<Asset, Seen>>
+  /** Newly arrived base units per asset, waiting for the user to split them. Device-only. */
+  arrived?: Partial<Record<Asset, string>>
+}
+
+export function autoSplitOn(s: State) {
+  return s.autoSplit !== false
 }
 
 const KEY = 'pockets:v1'
 
-const initial: State = { version: 1, onboarded: false, pockets: [], entries: [], wallet: { nimAddresses: [] }, viewAsset: 'NIM' }
+export const initial: State = { version: 1, onboarded: false, pockets: [], entries: [], wallet: { nimAddresses: [] }, viewAsset: 'NIM' }
 
 function load(): State {
   try {
@@ -127,7 +138,61 @@ export function spentThisMonth(s: State, pocketId: string, asset: Asset): bigint
 export function addEntries(entries: Omit<Entry, 'id' | 'ts'>[]) {
   const ts = Date.now()
   const groupId = entries.length > 1 ? uid() : undefined
-  setState((s) => ({ ...s, entries: [...s.entries, ...entries.map((e) => ({ ...e, id: uid(), ts, groupId: e.groupId ?? groupId }))] }))
+  setState((s) => {
+    // Money put into pockets uses up newly arrived money first.
+    const arrived = { ...s.arrived }
+    for (const e of entries) {
+      if (e.kind !== 'in' || !arrived[e.asset]) continue
+      const left = BigInt(arrived[e.asset]!) - BigInt(e.delta)
+      if (left > 0n) arrived[e.asset] = left.toString()
+      else delete arrived[e.asset]
+    }
+    return { ...s, arrived, entries: [...s.entries, ...entries.map((e) => ({ ...e, id: uid(), ts, groupId: e.groupId ?? groupId }))] }
+  })
+}
+
+/** Who the balance belongs to, so a different wallet never counts as "money arrived". */
+function walletKey(s: State, asset: Asset) {
+  return asset === 'NIM' ? s.wallet.nimAddresses.map((a) => a.replace(/\s/g, '').toUpperCase()).sort().join(',') : (s.wallet.evmAddress ?? '').toLowerCase()
+}
+
+/** Called after every balance read. Records arrivals; never moves funds. */
+export function observeBalance(asset: Asset, balance: bigint) {
+  const s = getState()
+  const who = walletKey(s, asset)
+  if (!who) return
+  const pending = BigInt(s.arrived?.[asset] ?? '0')
+  const o = observe(s.seen?.[asset], pending, balance, who, autoSplitOn(s) && s.onboarded)
+  if (s.seen?.[asset]?.bal === o.seen.bal && s.seen?.[asset]?.who === who && o.pending === pending) return
+  setState((st) => {
+    const arrived = { ...st.arrived }
+    if (o.pending > 0n) arrived[asset] = o.pending.toString()
+    else delete arrived[asset]
+    return { ...st, seen: { ...st.seen, [asset]: o.seen }, arrived }
+  })
+}
+
+/** "Later": stop offering the arrived money. It stays visible as "not in a pocket". */
+export function dismissArrival(asset: Asset) {
+  setState((s) => {
+    const arrived = { ...s.arrived }
+    delete arrived[asset]
+    return { ...s, arrived }
+  })
+}
+
+export function setAutoSplit(on: boolean) {
+  setState((s) => ({ ...s, autoSplit: on, arrived: on ? s.arrived : {} }))
+}
+
+/** Save the split rule (percent per pocket). */
+export function saveShares(shares: Record<string, number>) {
+  setState((s) => ({ ...s, pockets: s.pockets.map((p) => (shares[p.id] !== undefined ? { ...p, share: shares[p.id] } : p)) }))
+}
+
+/** Replace everything with a restored state (see lib/backup.ts). */
+export function replaceState(next: State) {
+  setState(() => next)
 }
 
 export function updatePayStatus(entryId: string, status: PayStatus) {

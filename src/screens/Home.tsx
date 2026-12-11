@@ -6,6 +6,9 @@ import { addEntries, allocatedTotal, pocketBalance, setViewAsset, spentThisMonth
 import { useLiveWallet } from '../lib/useWallet'
 import type { Go } from '../App'
 import { EntryRow } from './PocketDetail'
+import { ArrivalCard } from '../components/Arrival'
+import { offerable } from '../lib/arrival'
+import { ASSETS } from '../lib/amount'
 
 export function walletFor(live: ReturnType<typeof useLiveWallet>, asset: Asset) {
   return asset === 'NIM' ? live.nim : live.usdt
@@ -21,6 +24,10 @@ export function Home({ go }: { go: Go }) {
   const unassigned = inWallet === null ? null : inWallet - allocated
   const linked = asset === 'NIM' ? s.wallet.nimAddresses.length > 0 : !!s.wallet.evmAddress
   const [fixOpen, setFixOpen] = useState(false)
+  const arrivals = pockets.length ? ASSETS.map((a) => {
+    const w = walletFor(live, a)
+    return { asset: a, amount: offerable(BigInt(s.arrived?.[a] ?? '0'), w === null ? null : w - allocatedTotal(s, a)) }
+  }).filter((x) => x.amount > 0n) : []
   const recent = [...s.entries].filter((e) => e.asset === asset).sort((a, b) => b.ts - a.ts).slice(0, 4)
 
   return (
@@ -43,6 +50,7 @@ export function Home({ go }: { go: Go }) {
       </section>
 
       <div className="home-body">
+        {arrivals.map((x) => <ArrivalCard key={x.asset} s={s} asset={x.asset} amount={x.amount} go={go} />)}
         {live.host === 'browser' && (
           <Notice tone="calm" title="Open Pockets in Nimiq Pay to pay">
             Here you can plan pockets. Connecting a wallet and paying needs Nimiq Pay.
@@ -58,7 +66,7 @@ export function Home({ go }: { go: Go }) {
             Pockets add up to {formatAmount(allocated, asset)} {asset}, your wallet has {formatAmount(inWallet!, asset)}. You likely spent {formatAmount(-unassigned, asset)} {asset} outside Pockets. Take it out of a pocket to stay accurate.
           </Notice>
         )}
-        {unassigned !== null && unassigned > 0n && pockets.length > 0 && (
+        {unassigned !== null && unassigned > 0n && pockets.length > 0 && !arrivals.some((x) => x.asset === asset) && (
           <Notice tone="ok" title={`${formatAmount(unassigned, asset)} ${asset} isn't in a pocket yet`} action={<button className="btn btn-quiet btn-small" onClick={() => go({ name: 'in' })}>Split it</button>} />
         )}
 

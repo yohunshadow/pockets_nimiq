@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { Icon } from '../components/Icon'
 import { STARTERS, createStarterPockets } from '../lib/store'
+import { BackupSheet } from '../components/Backup'
 
 export function Onboarding() {
   const [step, setStep] = useState<'hello' | 'pick'>('hello')
   const [picked, setPicked] = useState<Record<string, boolean>>({ Rent: true, Food: true, Savings: true, Fun: true })
   const chosen = STARTERS.filter((s) => picked[s.name])
+  const [restoreOpen, setRestoreOpen] = useState(false)
 
   if (step === 'hello') {
     return (
@@ -31,7 +33,9 @@ export function Onboarding() {
         <div className="welcome-foot">
           <button className="btn btn-foil btn-block" onClick={() => setStep('pick')}>Set up my pockets</button>
           <p className="fine center">Your money stays in your Nimiq Pay wallet. Pockets is the plan on top.</p>
+          <button className="link-btn muted restore-link" onClick={() => setRestoreOpen(true)}><Icon name="restore" size={16} />Restore from a backup</button>
         </div>
+        {restoreOpen && <BackupSheet open onClose={() => setRestoreOpen(false)} initialTab="import" allowExport={false} />}
       </main>
     )
   }

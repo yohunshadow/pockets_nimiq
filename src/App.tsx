@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Asset } from './lib/amount'
 import { getState, useStore } from './lib/store'
-import { detectHost } from './lib/useWallet'
+import { detectHost, getLive, refreshBalances } from './lib/useWallet'
 import { Onboarding } from './screens/Onboarding'
 import { Home } from './screens/Home'
 import { PocketDetail } from './screens/PocketDetail'
@@ -14,7 +14,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'pocket', id: string }
   | { name: 'edit', id?: string }
-  | { name: 'in', pocketId?: string, asset?: Asset }
+  | { name: 'in', pocketId?: string, asset?: Asset, mode?: 'rule' | 'one' | 'custom' }
   | { name: 'pay', pocketId?: string, asset?: Asset }
   | { name: 'wallet' }
 export type Go = (r: Route) => void
@@ -43,6 +43,10 @@ export default function App() {
     for (const e of getState().entries) {
       if (e.kind === 'pay' && e.asset === 'USDT' && e.pay?.status === 'submitted' && e.pay.txHash) trackUsdt(e.id, e.pay.txHash as `0x${string}`)
     }
+    // Coming back to Pockets re-reads balances, so money that arrived meanwhile is offered for splitting.
+    const onVisible = () => { if (document.visibilityState === 'visible' && getLive().host === 'nimiq-pay' && !getLive().loading) refreshBalances() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
   const go: Go = (r) => {
@@ -56,7 +60,7 @@ export default function App() {
     case 'home': screen = <Home go={go} />; break
     case 'pocket': screen = <PocketDetail key={route.id} id={route.id} go={go} />; break
     case 'edit': screen = <PocketEdit key={route.id ?? 'new'} id={route.id} go={go} />; break
-    case 'in': screen = <MoneyIn go={go} pocketId={route.pocketId} initialAsset={route.asset} />; break
+    case 'in': screen = <MoneyIn go={go} pocketId={route.pocketId} initialAsset={route.asset} initialMode={route.mode} />; break
     case 'pay': screen = <Pay go={go} pocketId={route.pocketId} initialAsset={route.asset} />; break
     case 'wallet': screen = <Wallet go={go} />; break
   }

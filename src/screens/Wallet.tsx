@@ -4,7 +4,9 @@ import { Icon } from '../components/Icon'
 import { Notice, PocketGlyph, Sheet, TopBar } from '../components/ui'
 import { formatAmount } from '../lib/amount'
 import { normalizeNimAddress } from '../lib/address'
-import { getState, resetAll, restorePocket, setWallet, useStore } from '../lib/store'
+import { autoSplitOn, resetAll, restorePocket, saveShares, setAutoSplit, setWallet, useStore, type State } from '../lib/store'
+import { ruleTotal } from '../lib/split'
+import { BackupSheet } from '../components/Backup'
 import { linkEvm, linkNim, refreshBalances, useLiveWallet } from '../lib/useWallet'
 import { formatPol, hasEthereum } from '../lib/wallet'
 import { toast, type Go } from '../App'
@@ -21,6 +23,10 @@ export function Wallet({ go }: { go: Go }) {
   const [receive, setReceive] = useState<null | 'NIM' | 'USDT'>(null)
   const [qr, setQr] = useState('')
   const [confirmReset, setConfirmReset] = useState(false)
+  const [ruleOpen, setRuleOpen] = useState(false)
+  const [backupOpen, setBackupOpen] = useState(false)
+  const open = s.pockets.filter((p) => !p.archived)
+  const shareTotal = open.reduce((a, p) => a + p.share, 0)
   const archived = s.pockets.filter((p) => p.archived)
   const nimAddr = s.wallet.nimAddresses[0]
 
@@ -105,13 +111,24 @@ export function Wallet({ go }: { go: Go }) {
           </>
         )}
 
+        <div className="section-head"><h2>Auto-split</h2></div>
+        <section className="wallet-card">
+          <label className="check-line">
+            <input type="checkbox" checked={autoSplitOn(s)} onChange={(e) => { setAutoSplit(e.target.checked); toast(e.target.checked ? 'Auto-split on' : 'Auto-split off') }} />
+            <span><b className="on-dark">Offer to split new money when it arrives</b><br />When your NIM or USDT balance goes up, Pockets shows what came in and splits it by your rule in one tap. Nothing is sent.</span>
+          </label>
+          <div className="rule-sum" aria-label="Your split rule">
+            {open.filter((p) => p.share > 0).map((p) => <span key={p.id} className="rule-chip"><span className={`rule-dot m-${p.color}`} aria-hidden="true" />{p.name} {p.share}%</span>)}
+            {shareTotal === 0 && <span className="muted small">No rule yet. Give at least one pocket a share.</span>}
+          </div>
+          {shareTotal > 100 && <p className="field-hint err">Your rule adds up to {shareTotal}%. Bring it down to 100%.</p>}
+          <button className="btn btn-small btn-quiet" disabled={!open.length} onClick={() => setRuleOpen(true)}><Icon name="split" size={16} />Edit split rule</button>
+        </section>
+
         <div className="section-head"><h2>More</h2></div>
         <ul className="plain-list">
           <li className="plain-row"><span className="grow">Share Pockets</span><button className="btn btn-small btn-line" onClick={() => copy(shareUrl)}><Icon name="copy" size={16} /> Copy link</button></li>
-          <li className="plain-row"><span className="grow">Export my pockets (JSON)</span><button className="btn btn-small btn-line" onClick={() => {
-            const blob = new Blob([JSON.stringify(getState(), null, 2)], { type: 'application/json' })
-            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'pockets-backup.json'; a.click()
-          }}>Export</button></li>
+          <li className="plain-row"><span className="grow">Back up or restore<span className="muted small row-sub">File, QR code or a code to paste. No keys.</span></span><button className="btn btn-small btn-line" onClick={() => setBackupOpen(true)}>Backup</button></li>
           {(s.wallet.nimAddresses.length > 0 || s.wallet.evmAddress) && (
             <li className="plain-row"><span className="grow">Forget connected addresses</span><button className="btn btn-small btn-line" onClick={() => { setWallet({ nimAddresses: [], evmAddress: undefined }); location.reload() }}>Forget</button></li>
           )}
@@ -125,6 +142,9 @@ export function Wallet({ go }: { go: Go }) {
         <p className="footnote"><img src="/nimiq-hexagon.svg" alt="" width={14} height={13} /> Pockets is an independent, open-source (MIT) Mini App for Nimiq Pay.</p>
       </div>
 
+      {ruleOpen && <RuleSheet onClose={() => setRuleOpen(false)} s={s} />}
+      {backupOpen && <BackupSheet open onClose={() => setBackupOpen(false)} />}
+
       <Sheet open={!!receive} onClose={() => setReceive(null)} title={`Receive ${receive ?? ''}`}>
         <p className="muted">{receive === 'NIM' ? 'Ask the sender to pay this Nimiq address.' : 'Only send USDT on Polygon to this address.'} Then split it into pockets with Money in.</p>
         {qr && <img className="qr" src={qr} alt={`QR code for your ${receive} address`} />}
@@ -132,5 +152,35 @@ export function Wallet({ go }: { go: Go }) {
         <button className="btn btn-snow btn-block" onClick={() => copy(receive === 'NIM' ? nimAddr : s.wallet.evmAddress!)}>Copy address</button>
       </Sheet>
     </main>
+  )
+}
+
+function RuleSheet({ onClose, s }: { onClose: () => void, s: State }) {
+  const pockets = s.pockets.filter((p) => !p.archived)
+  const [shares, setShares] = useState<Record<string, string>>(() => Object.fromEntries(pockets.map((p) => [p.id, String(p.share)])))
+  const total = ruleTotal(pockets.map((p) => ({ id: p.id, share: Number(shares[p.id]) || 0 })))
+  return (
+    <Sheet open onClose={onClose} title="Split rule">
+      <p className="muted">How new money is shared between your pockets. Used by auto-split and by "By my rule" in Money in.</p>
+      <div className="split-list">
+        {pockets.map((p) => (
+          <div key={p.id} className="split-row">
+            <span className={`split-sw m-${p.color}`} aria-hidden="true"><Icon name={p.icon} size={15} /></span>
+            <span className="split-name">{p.name}</span>
+            <span className="split-pct">
+              <input aria-label={`${p.name} percent`} inputMode="numeric" value={shares[p.id] ?? '0'} onChange={(e) => setShares({ ...shares, [p.id]: e.target.value.replace(/[^\d]/g, '').slice(0, 3) })} />%
+            </span>
+          </div>
+        ))}
+        <p className={`split-total ${total > 100 ? 'err' : ''}`}>
+          {total === 100 ? 'Rule adds up to 100%.' : total > 100 ? `Rule adds up to ${total}%. Bring it down to 100%.` : total === 0 ? 'Give at least one pocket a share.' : `Rule adds up to ${total}%. The other ${100 - total}% stays out of your pockets.`}
+        </p>
+      </div>
+      <button className="btn btn-snow btn-block" disabled={total === 0 || total > 100} onClick={() => {
+        saveShares(Object.fromEntries(pockets.map((p) => [p.id, Number(shares[p.id]) || 0])))
+        onClose()
+        toast('Split rule saved')
+      }}>Save rule</button>
+    </Sheet>
   )
 }
